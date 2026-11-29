@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "FlagSmith Local DevTools",
   "version": "1.0.0",
-  "description": "Floating feature flag, Remote Config, and QA preset controller for self-hosted Flagsmith.",
+  "description": "Chrome toolbar popup for managing feature flags, Remote Config, environment drift, and QA presets on self-hosted Flagsmith.",
   "permissions": [
     "storage",
     "activeTab",

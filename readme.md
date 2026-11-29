@@ -3,26 +3,18 @@
 > **Toggle Wars: The Flagsmith Experimentation Hackathon**  
 > **Track 03:** Build on Open Source Flagsmith
 
-A complete, zero-context-switch developer toolkit for **self-hosted Flagsmith** (`http://localhost:8000`). Instead of forcing engineers to squish their browser into a split-screen or click through multiple dashboard menus every time they test a flag, this suite brings Flagsmith's control plane directly on top of their active browser tab (**Chrome Extension**) and inside their terminal (**FlagTUI**).
+A developer toolkit for **self-hosted Flagsmith** (`http://localhost:8000`) combining a **Chrome toolbar popup extension** and a **Python Terminal UI (`FlagTUI`)** so engineers can inspect environment drift, resolve mismatches, and batch-apply QA scenarios without navigating away from their active browser tab or terminal.
 
 ---
 
-## Why This Exists (Beyond a Split-Screen Browser Tab)
-Keeping the Flagsmith dashboard open in a second browser tab still slows down local development:
-* **No Environment Drift Visibility:** You cannot see at a glance if a flag in `Development` differs from `Production`.
-* **No Multi-Flag QA Snapshots:** Testing complex feature combinations requires manually toggling switches one by one.
-* **Layout Squishing & Manual Reloads:** Split-screening breaks responsive web layouts, and toggling a flag in Flagsmith doesn't reload your app tab.
+## What It Solves (Beyond a Split-Screen Browser Tab)
+1. **Environment Drift Detection & One-Click Resolution (`⚠ DRIFT` → `Sync → Production`):** Automatically compares `Development` against `Production` and lets you sync a flag's state and Remote Config across environments with a confirmation prompt.
+2. **Multi-Flag QA Snapshots & Guarded Kill-Switch:** Batch-toggle **All ON**, trigger an **All OFF Kill Switch** (with confirmation prompts on non-development environments), or **Save QA / Load QA** multi-flag snapshots in one click.
+3. **Zero Tab-Switching & Optional Auto-Reload:** Opens directly as a toolbar popup over your active web app (`localhost:3000`) and optionally reloads the active tab whenever a flag changes.
+4. **Terminal-Native Control (`flagtui.py`):** Keyboard-driven `Textual` TUI (`Space` to toggle, `E` to edit Remote Config, `Tab` to switch environments) for terminal-first workflows.
 
-### What This Suite Solves
-1. **Chrome Extension (`chrome-extension/` — Manifest V3):**
-   * **Floating Overlay:** Sits directly over your full-width web app (`localhost:3000`).
-   * **Live `⚠ DRIFT` Detection:** Automatically compares `Development` vs. `Production` and flags mismatches.
-   * **1-Click QA Scenarios & Kill-Switch:** Batch-toggle **All ON**, trigger an instant **Kill Switch (All OFF)**, or **Save QA / Load QA** snapshots of multi-flag states + Remote Config values.
-   * **Auto-Reload Tab:** Optionally reloads your active app tab automatically on every flag change.
-2. **Terminal Dashboard (`flagtui.py` — Python Textual):**
-   * Keyboard-driven TUI (`Space` to toggle, `E` to edit Remote Config, `Tab` to switch environments) for terminal-first workflows.
-3. **One-Command Self-Hosted Stack (`docker-compose.yml` + `demo_app.py`):**
-   * Spins up local Flagsmith + PostgreSQL and includes a live target web app (`localhost:3000`) for immediate testing.
+### Scope & Architecture Note
+Both the Chrome extension and `FlagTUI` interact with Flagsmith's **Management API** (`/api/v1/environments/{env_key}/featurestates/`). Because they modify environment-level feature states on the Flagsmith server rather than local client overrides, toggling a flag updates that environment for any client connected to your self-hosted instance—making it ideal for local Docker development and shared staging environments (with built-in confirmation dialogs protecting non-development environments).
 
 ---
 
@@ -43,7 +35,7 @@ Open **`http://localhost:8000`**, create your local admin account, and create:
 ### 2. Load the Chrome Extension
 1. Open **`chrome://extensions`** in Chrome and enable **Developer mode**.
 2. Click **Load unpacked** and select the `chrome-extension/` folder.
-3. Click the **FlagSmith Local DevTools** icon, paste your Organisation Admin API Key, and click **Connect to Local Flagsmith**.
+3. Click the **FlagSmith Local DevTools** toolbar icon, paste your Organisation Admin API Key, and click **Connect to Local Flagsmith**.
 
 ### 3. Run the Live Target App (and Optional Terminal TUI)
 ```bash
@@ -63,8 +55,8 @@ python flagtui.py
 
 ## Project Structure
 ```text
-├── chrome-extension/        # Manifest V3 Chrome Extension (manifest.json, popup.html, popup.js)
-├── docker-compose.yml       # Self-hosted Flagsmith + PostgreSQL stack
+├── chrome-extension/        # Manifest V3 Chrome toolbar popup (manifest.json, popup.html, popup.js)
+├── docker-compose.yml       # Pinned self-hosted Flagsmith (v2.163.0) + PostgreSQL stack
 ├── flagtui.py               # Python Textual terminal control center
 ├── demo_app.py              # Live target web app polling local Flagsmith
 ├── requirements.txt         # Python dependencies
