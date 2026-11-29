@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "FlagSmith Local DevTools",
+  "version": "1.0.0",
+  "description": "Floating feature flag, Remote Config, and QA preset controller for self-hosted Flagsmith.",
+  "permissions": [
+    "storage",
+    "activeTab",
+    "tabs"
+  ],
+  "host_permissions": [
+    "http://localhost:8000/*",
+    "http://127.0.0.1:8000/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "FlagSmith Local DevTools"
+  }
+}
