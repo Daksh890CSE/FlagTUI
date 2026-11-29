@@ -8,8 +8,14 @@ let project = null;
 let environments = [];
 let currentEnvKey = "";
 let currentStates = [];
-let otherEnvMap = {}; // Used for Dev vs Prod drift comparison
+let otherEnv = null;
+let otherEnvMap = {}; // { featureId: { stateId, enabled, value } }
 let featureNameMap = {};
+
+const esc = (s) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])
+  );
 
 const statusEl = document.getElementById("status");
 const setupPanel = document.getElementById("setup-panel");
@@ -26,7 +32,7 @@ async function apiFetch(path, options = {}) {
   const res = await fetch(`${config.apiUrl}${path}`, {
     ...options,
     headers: {
-      "Authorization": `Api-Key ${config.apiToken}`,
+      Authorization: `Api-Key ${config.apiToken}`,
       "Content-Type": "application/json",
       ...(options.headers || {})
     }
@@ -83,8 +89,13 @@ async function loadProjectAndEnvs() {
     environments = await apiFetch(`/projects/${project.id}/environments/`);
     envSelect.innerHTML = "";
 
-    // Sort so Development appears first
-    environments.sort((a, b) => (a.name.toLowerCase() === "development" ? -1 : 1));
+    // Consistent comparator: Development first, then alphabetical
+    environments.sort((a, b) => {
+      const aDev = a.name.toLowerCase() === "development";
+      const bDev = b.name.toLowerCase() === "development";
+      if (aDev !== bDev) return aDev ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
 
     for (const env of environments) {
       const opt = document.createElement("option");
@@ -106,14 +117,17 @@ async function loadFlags() {
     const statesResp = await apiFetch(`/environments/${currentEnvKey}/featurestates/`);
     currentStates = statesResp.results || statesResp;
 
-    // Fetch comparison environment states to detect Dev vs Prod drift
     otherEnvMap = {};
-    const otherEnv = environments.find((e) => e.api_key !== currentEnvKey);
+    otherEnv = environments.find((e) => e.api_key !== currentEnvKey) || null;
     if (otherEnv) {
       const otherResp = await apiFetch(`/environments/${otherEnv.api_key}/featurestates/`);
       const otherStates = otherResp.results || otherResp;
       for (const s of otherStates) {
-        otherEnvMap[s.feature] = s.enabled;
+        otherEnvMap[s.feature] = {
+          stateId: s.id,
+          enabled: s.enabled,
+          value: s.feature_state_value
+        };
       }
     }
 
@@ -127,32 +141,68 @@ async function loadFlags() {
 
 function renderFlags() {
   flagList.innerHTML = "";
+  const activeEnv = environments.find((e) => e.api_key === currentEnvKey);
 
   for (const state of currentStates) {
     const fname = featureNameMap[state.feature] || `Feature #${state.feature}`;
+    const otherState = otherEnvMap[state.feature];
     const hasDrift =
-      Object.prototype.hasOwnProperty.call(otherEnvMap, state.feature) &&
-      otherEnvMap[state.feature] !== state.enabled;
+      otherState &&
+      (otherState.enabled !== state.enabled ||
+        (otherState.value ?? "") !== (state.feature_state_value ?? ""));
 
     const card = document.createElement("div");
     card.className = "flag-card";
 
     card.innerHTML = `
       <div class="flag-top">
-        <div>
-          <span class="flag-name">${fname}</span>
-          ${hasDrift ? `<span class="drift-badge" title="Differs from other environment">⚠ DRIFT</span>` : ""}
+        <div class="flag-title-group">
+          <span class="flag-name">${esc(fname)}</span>
+          ${
+            hasDrift
+              ? `<span class="drift-badge" title="Differs from ${esc(otherEnv.name)}">⚠ DRIFT</span>
+                 <button class="resolve-drift-btn" title="Copy ${esc(activeEnv.name)} state to ${esc(otherEnv.name)}">Sync → ${esc(otherEnv.name)}</button>`
+              : ""
+          }
         </div>
         <label class="switch">
-          <input type="checkbox" ${state.enabled ? "checked" : ""} data-state-id="${state.id}" />
+          <input type="checkbox" ${state.enabled ? "checked" : ""} />
           <span class="slider"></span>
         </label>
       </div>
       <div class="flag-bottom">
-        <input class="val-input" type="text" value="${state.feature_state_value ?? ""}" placeholder="Remote config value (null)" data-input-id="${state.id}" />
-        <button class="save-val-btn" data-save-id="${state.id}">Save</button>
+        <input class="val-input" type="text" value="${esc(state.feature_state_value)}" placeholder="Remote config value (null)" />
+        <button class="save-val-btn">Save</button>
       </div>
     `;
+
+    // Resolve Drift listener (syncs current environment's flag state & config to other environment)
+    const resolveBtn = card.querySelector(".resolve-drift-btn");
+    if (resolveBtn && otherEnv && otherState) {
+      resolveBtn.addEventListener("click", async () => {
+        const targetStateLabel = `${state.enabled ? "ON" : "OFF"} (value: ${state.feature_state_value ?? "null"})`;
+        if (
+          !confirm(
+            `Resolve drift for '${fname}'?\n\nThis will overwrite ${otherEnv.name} to match ${activeEnv.name}: ${targetStateLabel}`
+          )
+        ) {
+          return;
+        }
+        try {
+          await apiFetch(`/environments/${otherEnv.api_key}/featurestates/${otherState.stateId}/`, {
+            method: "PATCH",
+            body: JSON.stringify({
+              enabled: state.enabled,
+              feature_state_value: state.feature_state_value
+            })
+          });
+          setStatus(`Synced '${fname}' → ${otherEnv.name}!`);
+          await loadFlags();
+        } catch (err) {
+          setStatus(`Sync drift failed: ${err.message}`, true);
+        }
+      });
+    }
 
     // Toggle listener
     const checkbox = card.querySelector("input[type='checkbox']");
@@ -196,6 +246,15 @@ function renderFlags() {
 }
 
 async function batchSetAll(enabledState) {
+  const env = environments.find((e) => e.api_key === currentEnvKey);
+  if (
+    env &&
+    env.name.toLowerCase() !== "development" &&
+    !confirm(`Set ALL flags ${enabledState ? "ON" : "OFF"} in ${env.name}?`)
+  ) {
+    return;
+  }
+
   try {
     setStatus(`Updating all flags to ${enabledState ? "ON" : "OFF"}...`);
     await Promise.all(
@@ -214,7 +273,6 @@ async function batchSetAll(enabledState) {
   }
 }
 
-// Event Listeners
 document.getElementById("settings-btn").addEventListener("click", () => {
   setupPanel.style.display = setupPanel.style.display === "none" ? "block" : "none";
 });
@@ -264,6 +322,15 @@ document.getElementById("btn-load-preset").addEventListener("click", async () =>
     setStatus("No QA Preset saved yet. Click 'Save QA' first.", true);
     return;
   }
+  const env = environments.find((e) => e.api_key === currentEnvKey);
+  if (
+    env &&
+    env.name.toLowerCase() !== "development" &&
+    !confirm(`Apply saved QA Preset to ${env.name}?`)
+  ) {
+    return;
+  }
+
   try {
     setStatus("Applying QA Preset...");
     await Promise.all(
